@@ -22,6 +22,31 @@ export enum PermissionChangeType {
 }
 
 /**
+ * Why a deployment needs approval for the `any-change` check, although some changes are allowed for it
+ */
+export enum AnyChangeApprovalReason {
+  /**
+   * The deployment does not use a change set, which is needed to check every change
+   */
+  NO_CHANGE_SET = 'no-change-set',
+
+  /**
+   * The stack has nested stacks, whose change sets are not checked
+   */
+  NESTED_STACKS = 'nested-stacks',
+
+  /**
+   * The diff has other changes that are not allowed
+   */
+  OTHER_CHANGES = 'other-changes',
+
+  /**
+   * The change set has changes that are not allowed
+   */
+  CHANGE_SET_CHANGES = 'change-set-changes',
+}
+
+/**
  * A resource change that replaces, deletes or orphans an existing physical resource
  */
 export interface DestructiveChange {
@@ -143,7 +168,7 @@ export interface ChangeCheckResults {
    *
    * @default - not a deployment, every change is allowed, or no value applies to the `any-change` check
    */
-  readonly hasChangesReason?: string;
+  readonly hasChangesReason?: AnyChangeApprovalReason;
 
   /**
    * The permission changes that are not allowed for the `broadening` check

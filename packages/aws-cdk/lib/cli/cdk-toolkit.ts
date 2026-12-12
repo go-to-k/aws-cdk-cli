@@ -5,7 +5,7 @@ import type { IManifestEntry } from '@aws-cdk/cdk-assets-lib';
 import * as cxapi from '@aws-cdk/cloud-assembly-api';
 import { RequireApproval } from '@aws-cdk/cloud-assembly-schema';
 import type { AllowedChange, AllowedChanges, ChangeCheckResults, ConfirmationRequest, DeploymentMethod, DestructiveChange, DiagnoseOptions, PublishAssetsOptions, RollbackConfiguration, StackDiff, StackSelector, SynthOptions as ToolkitSynthOptions, ToolkitAction, ToolkitOptions, UnstableFeature, ValidateOptions } from '@aws-cdk/toolkit-lib';
-import { DiffMethod, PermissionChangeType, Toolkit, ToolkitError, AbortError } from '@aws-cdk/toolkit-lib';
+import { AnyChangeApprovalReason, DiffMethod, PermissionChangeType, Toolkit, ToolkitError, AbortError } from '@aws-cdk/toolkit-lib';
 import chalk from 'chalk';
 import * as chokidar from 'chokidar';
 import { type EventName, EVENTS } from 'chokidar/handler.js';
@@ -522,7 +522,6 @@ export class CdkToolkit {
       return `${diff}Stack includes ${updateTypeText} and "--require-approval" is set to '${requireApproval}'.\nDo you wish to deploy these changes?`;
     });
     // List the changes that `--allow-change` leaves out of the approval, before the host decides whether to ask
-    // (with `--method=execute-change-set`, which is deployed by toolkit-lib)
     using _allowedChanges = this.ioHost.on(IO.CDK_TOOLKIT_I5060, async (msg) => {
       const report = msg.data.checks ? allowedChangesReport(msg.data.checks, requireApproval) : undefined;
       if (report) {
@@ -2711,13 +2710,19 @@ class WorkGraphDeploymentActions implements WorkGraphActions {
       const stackDiff = isDestructiveApproval || allowChange ? formatter.formatStackDiff() : undefined;
       // toolkit-lib leaves the changes allowed by `--allow-change` out of the checks
       const checks = allowChange ? formatter.checkDeployResults(stackDiff!) : undefined;
-      const destructiveChanges = checks?.destructiveChanges ?? findDestructiveChanges(formatter.displayedDiffs, formatter.constructPaths);
-      const report = checks ? allowedChangesReport(checks, this.options.requireApproval) : undefined;
+      const destructiveChanges = findDestructiveChanges(formatter.displayedDiffs, formatter.constructPaths);
+      const needsApproval = requiresApproval(
+        this.options.requireApproval,
+        checks?.permissionChanges ?? securityDiff.permissionChangeType,
+        (checks?.destructiveChanges ?? destructiveChanges).length > 0,
+        checks?.hasChanges ?? true,
+      );
+      // When approval is needed, the I5060 listener registered in `deploy()` lists the allowed changes from the request
+      const report = checks && !needsApproval ? allowedChangesReport(checks, this.options.requireApproval) : undefined;
       if (report) {
         await this.ioHost.asIoHelper().defaults.info(`${chalk.bold(stack.displayName)}: ${report}`);
       }
-      const permissionChangeType = checks?.permissionChanges ?? securityDiff.permissionChangeType;
-      if (requiresApproval(this.options.requireApproval, permissionChangeType, destructiveChanges.length > 0, checks?.hasChanges ?? true)) {
+      if (needsApproval) {
         const hasSecurityChanges = securityDiff.permissionChangeType !== PermissionChangeType.NONE;
         // Bare-fact motivation. The I5060 listener registered in `deploy()` adds
         // the `--require-approval` framing for terminal users.
@@ -2730,7 +2735,8 @@ class WorkGraphDeploymentActions implements WorkGraphActions {
           ? securityDiff.formattedDiff
           : (stackDiff ?? formatter.formatStackDiff()).formattedDiff;
         await this.ioHost.asIoHelper().defaults.info(diffOutput);
-        if (isDestructiveApproval) {
+        // With `--allow-change`, the I5060 listener lists the destructive changes that are not allowed
+        if (isDestructiveApproval && !checks) {
           const lines = destructiveChanges.map(c => `  ${formatDestructiveChange(c)}`);
           await this.ioHost.asIoHelper().defaults.warn(`Destructive changes:\n${lines.join('\n')}\n`);
         }
@@ -2744,6 +2750,7 @@ class WorkGraphDeploymentActions implements WorkGraphActions {
               permissionChangeType: securityDiff.permissionChangeType,
               templateDiffs: formatter.diffs,
               destructiveChanges,
+              checks,
             }),
             'DeployAborted',
             'Deployment cancelled',
@@ -2983,6 +2990,19 @@ function formatAllowedChanges(allowed: AllowedChange[]): string {
   return allowed.map(c => `  ${formatAllowedChange(c)}`).join('\n');
 }
 
+function describeAnyChangeApprovalReason(reason: AnyChangeApprovalReason): string {
+  switch (reason) {
+    case AnyChangeApprovalReason.NO_CHANGE_SET:
+      return 'the deployment does not use a change set, which is needed to check every change';
+    case AnyChangeApprovalReason.NESTED_STACKS:
+      return 'the stack has nested stacks, whose change sets are not checked';
+    case AnyChangeApprovalReason.OTHER_CHANGES:
+      return 'the stack has other changes that are not allowed';
+    case AnyChangeApprovalReason.CHANGE_SET_CHANGES:
+      return 'the change set has changes that are not allowed';
+  }
+}
+
 /**
  * The changes that `--allow-change` left out of the `--require-approval` check, and why approval is still required
  * if it is, for the user
@@ -2993,7 +3013,9 @@ function allowedChangesReport(checks: ChangeCheckResults, requireApproval: Requi
   if (allowed.length === 0) {
     return undefined;
   }
-  const reason = check === 'any-change' && checks.hasChangesReason ? `Approval is still required because ${checks.hasChangesReason}.\n` : '';
+  const reason = check === 'any-change' && checks.hasChangesReason
+    ? `Approval is still required because ${describeAnyChangeApprovalReason(checks.hasChangesReason)}.\n`
+    : '';
   return `${allowed.length} change(s) allowed by --allow-change (--require-approval=${requireApproval}):\n${formatAllowedChanges(allowed)}\n${reason}`;
 }
 

@@ -681,7 +681,7 @@ describe('--allow-change with --method=execute-change-set', () => {
 
   test('lists the allowed changes and why approval is still required, once', async () => {
     const messages = await deployWithChecks(RequireApproval.ANYCHANGE, checks({
-      hasChangesReason: 'the stack has other changes that are not allowed',
+      hasChangesReason: 'other-changes',
       allowedChanges: { anyChange: [topic], broadening: [], destructive: [] },
     }));
 

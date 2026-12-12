@@ -12,7 +12,7 @@ import {
 import chalk from 'chalk';
 import type { ChangeAllowance, ChangeCheck } from './allow-change';
 import { findDestructiveChanges } from './destructive-changes';
-import { PermissionChangeType } from '../../payloads';
+import { AnyChangeApprovalReason, PermissionChangeType } from '../../payloads';
 import type { AllowedChange, ChangeCheckResults } from '../../payloads/diff';
 import type { NestedStackTemplates, Template } from '../cloudformation';
 import { buildLogicalToPathMap } from '../cloudformation/logical-id-map';
@@ -338,20 +338,20 @@ export class DiffFormatter {
   /**
    * Why a deployment needs approval for the `any-change` check, although some changes are allowed, if it does
    */
-  private anyChangeApprovalReason(diffHasChanges: boolean): string | undefined {
+  private anyChangeApprovalReason(diffHasChanges: boolean): AnyChangeApprovalReason | undefined {
     const changeSet = this.templateInfo.changeSet;
     const nestedStacks = this.templateInfo.nestedStacks;
     if (!changeSet) {
-      return 'the deployment does not use a change set, which is needed to check every change';
+      return AnyChangeApprovalReason.NO_CHANGE_SET;
     }
     if (!nestedStacks || Object.keys(nestedStacks).length > 0) {
-      return 'the stack has nested stacks, whose change sets are not checked';
+      return AnyChangeApprovalReason.NESTED_STACKS;
     }
     if (diffHasChanges) {
-      return 'the stack has other changes that are not allowed';
+      return AnyChangeApprovalReason.OTHER_CHANGES;
     }
     if (!this.allowChange!.isChangeSetAllowed(changeSet, 'any-change', this.paths.get(this.stackName) ?? {})) {
-      return 'the change set has changes that are not allowed';
+      return AnyChangeApprovalReason.CHANGE_SET_CHANGES;
     }
     return undefined;
   }

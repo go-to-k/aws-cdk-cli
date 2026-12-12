@@ -5,6 +5,7 @@ import { DEFAULT_DEPLOY_CHANGE_SET_NAME } from '../../lib/actions/deploy/private
 import type { DeployStackOptions, DeployStackResult } from '../../lib/api/deployments';
 import * as deployments from '../../lib/api/deployments';
 import { WorkGraphBuilder } from '../../lib/api/work-graph';
+import { AnyChangeApprovalReason } from '../../lib/payloads';
 import { Toolkit } from '../../lib/toolkit';
 import { BootstrapError, ToolkitError } from '../../lib/toolkit/toolkit-error';
 import { cdkOutFixture, disposableCloudAssemblySource, TestIoHost } from '../_helpers';
@@ -943,9 +944,9 @@ describe('allowChange', () => {
 
   test.each([
     ['the change set has a change that is not allowed', { method: 'change-set' }, [addBucket, { Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'Hidden', ResourceType: 'AWS::Serverless::Function' } }],
-      'the change set has changes that are not allowed'],
-    ['the deployment has no change set', { method: 'direct' }, [addBucket], 'the deployment does not use a change set, which is needed to check every change'],
-  ])('has changes for the any-change check when %s', async (_: string, deploymentMethod: any, changes: any[], reason: string) => {
+      AnyChangeApprovalReason.CHANGE_SET_CHANGES],
+    ['the deployment has no change set', { method: 'direct' }, [addBucket], AnyChangeApprovalReason.NO_CHANGE_SET],
+  ])('has changes for the any-change check when %s', async (_: string, deploymentMethod: any, changes: any[], reason: AnyChangeApprovalReason) => {
     prepareWithChanges(...changes);
     deployedWithoutBucket();
 
@@ -967,7 +968,7 @@ describe('allowChange', () => {
 
     expect(confirmation().checks).toEqual(expect.objectContaining({
       hasChanges: true,
-      hasChangesReason: 'the stack has nested stacks, whose change sets are not checked',
+      hasChangesReason: AnyChangeApprovalReason.NESTED_STACKS,
     }));
   });
 
