@@ -12,6 +12,8 @@ export type ChangeCheck = 'any-change' | 'broadening' | 'destructive';
 
 const CHANGE_CHECKS: readonly ChangeCheck[] = ['any-change', 'broadening', 'destructive'];
 
+const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
+
 const PATH_METADATA_KEY = 'aws:cdk:path';
 
 const DESTRUCTIVE_IMPACTS: ReadonlySet<ResourceImpact> = new Set([
@@ -226,13 +228,17 @@ export class ChangeAllowance {
         // Left out of the diff and of the any-change check, as it only records how the stack was made
         return true;
       }
+      if (resourceChange.ResourceType === NESTED_STACK_TYPE) {
+        // Its contents change in a separate change set, which is not checked
+        return false;
+      }
 
       const matching = rules.filter(r => matchesResource(r, [resourceChange.ResourceType], constructPaths[logicalId]));
       if (matching.some(r => r.property === undefined)) {
         return true;
       }
       const details = resourceChange.Details ?? [];
-      if (resourceChange.ResourceType === 'AWS::CloudFormation::Stack' || resourceChange.Action !== 'Modify' || details.length === 0) {
+      if (resourceChange.Action !== 'Modify' || details.length === 0) {
         return false;
       }
       return details.every((detail) => {
@@ -288,7 +294,12 @@ export class ChangeAllowance {
         };
       };
 
-      const matching = rules.filter(r => matchesResource(r, [change.oldResourceType, change.newResourceType], constructPath));
+      // A change to a nested stack resource can stand for changes to its contents, which the diff may not show
+      // (for example when the nested template is not available), so it always counts for the any-change check
+      const isNestedStack = change.oldResourceType === NESTED_STACK_TYPE || change.newResourceType === NESTED_STACK_TYPE;
+      const matching = check === 'any-change' && isNestedStack
+        ? []
+        : rules.filter(r => matchesResource(r, [change.oldResourceType, change.newResourceType], constructPath));
 
       const resourceRule = matching.find(r => r.property === undefined);
       if (resourceRule) {

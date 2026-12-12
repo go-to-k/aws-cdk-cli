@@ -2,7 +2,7 @@ import { fullDiff, ResourceImpact } from '@aws-cdk/cloudformation-diff';
 import { ChangeAllowance, formatAllowedChange, parseAllowChange, validateAllowChange } from '../../../lib/api/diff/allow-change';
 import { findDestructiveChanges } from '../../../lib/api/diff/destructive-changes';
 import { DiffFormatter } from '../../../lib/api/diff/diff-formatter';
-import { PermissionChangeType } from '../../../lib/payloads';
+import { AnyChangeApprovalReason, PermissionChangeType } from '../../../lib/payloads';
 
 const path = (p: string) => ({ 'aws:cdk:path': p });
 
@@ -608,6 +608,33 @@ describe('property rules with a change set', () => {
   });
 });
 
+test('a nested stack resource is never left out of the any-change check, but can be for the others', () => {
+  const nested = (url: string) => ({ Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: url }, Metadata: path('MyStack/Shared/Resource') });
+  const diff = fullDiff({ Resources: { Shared: nested('old') } }, { Resources: { Shared: nested('new') } });
+  const allowance = new ChangeAllowance(['MyStack/Shared/**', 'AWS::CloudFormation::Stack']);
+
+  expect(allowance.apply(diff, 'MyStack', {}, 'any-change').diff.resources.logicalIds).toEqual(['Shared']);
+  expect(allowance.apply(diff, 'MyStack', {}, 'destructive').diff.resources.logicalIds).toEqual([]);
+});
+
+test('a deployment of a stack with nested stack resources needs approval for any-change, even without their templates', () => {
+  const template = { Resources: { Shared: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'url' } } } };
+  const f = new DiffFormatter({
+    templateInfo: {
+      oldTemplate: template,
+      newTemplate: { template, templateFile: 'template.json', stackName: 'MyStack', findMetadataByType: () => [] } as any,
+      changeSet: { Status: 'CREATE_COMPLETE', Changes: [] } as any,
+      nestedStacks: {},
+    },
+    allowChange: new ChangeAllowance(['**']),
+  });
+
+  expect(f.checkDeployResults(f.formatStackDiff())).toEqual(expect.objectContaining({
+    hasChanges: true,
+    hasChangesReason: AnyChangeApprovalReason.NESTED_STACKS,
+  }));
+});
+
 describe('ChangeAllowance.isChangeSetAllowed', () => {
   const allowance = new ChangeAllowance([
     'AWS::ApiGateway::Deployment',
@@ -616,8 +643,9 @@ describe('ChangeAllowance.isChangeSetAllowed', () => {
     '**#Tags',
     'AWS::CloudFormation::Stack#Parameters',
     'destructive=AWS::SNS::Topic',
+    'MyStack/Shared/**',
   ]);
-  const paths = { Fn: '/MyStack/MyFunction/Resource' };
+  const paths = { Fn: '/MyStack/MyFunction/Resource', Shared: '/MyStack/Shared/Resource' };
   type Target = { Attribute: any; Name?: string; Path?: string };
   const change = (logicalId: string, resourceType: string, targets?: Target[], action = 'Modify') => ({
     Type: 'Resource',
@@ -650,6 +678,7 @@ describe('ChangeAllowance.isChangeSetAllowed', () => {
     ['adding a resource that is only allowed by property', [change('Fn', 'AWS::Lambda::Function', [], 'Add')], false],
     // The contents of a nested stack are in its own change set
     ['a nested stack only allowed by property', [change('Nested', 'AWS::CloudFormation::Stack', [{ Attribute: 'Properties', Name: 'Parameters' }])], false],
+    ['a nested stack allowed as a whole', [change('Shared', 'AWS::CloudFormation::Stack', [{ Attribute: 'Properties', Name: 'TemplateURL' }])], false],
     ['a resource only allowed for another check', [change('Topic', 'AWS::SNS::Topic', [], 'Remove')], false],
     ['a change that was not allowed', [change('Deployment', 'AWS::ApiGateway::Deployment'), change('Other', 'AWS::SQS::Queue')], false],
     ['no changes', [], false],

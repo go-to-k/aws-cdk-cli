@@ -344,7 +344,10 @@ export class DiffFormatter {
     if (!changeSet) {
       return AnyChangeApprovalReason.NO_CHANGE_SET;
     }
-    if (!nestedStacks || Object.keys(nestedStacks).length > 0) {
+    // Nested stacks whose templates are not available (such as a `CfnStack`) are not in `nestedStacks`
+    const hasNestedStackResources = [this.templateInfo.oldTemplate, this.templateInfo.newTemplate.template]
+      .some(template => Object.values(template?.Resources ?? {}).some((r: any) => r?.Type === 'AWS::CloudFormation::Stack'));
+    if (!nestedStacks || Object.keys(nestedStacks).length > 0 || hasNestedStackResources) {
       return AnyChangeApprovalReason.NESTED_STACKS;
     }
     if (diffHasChanges) {
